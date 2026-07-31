@@ -75,19 +75,19 @@ func initDB(){
 		host, port, user, password, dbname,
 	)
 
-	// 3. Open the database connection pool
+	// Open the database connection pool
 	var err error
 	db, err = sql.Open("postgres", dsn)
 	if err != nil {
 		log.Fatalf("Error opening database: %v", err)
 	}
 
-	// 4. Ping the database to make sure it's actually alive and responding
+	// Ping the database to make sure its responding
 	if err = db.Ping(); err != nil {
 		log.Fatalf("Database is unreachable: %v", err)
 	}
 
-	// 5. Create our tasks table automatically if it doesn't exist yet
+	// Create our tasks table automatically if it doesn't exist yet
 	
 	query := `
 	CREATE TABLE IF NOT EXISTS tasks (

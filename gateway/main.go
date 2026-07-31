@@ -118,6 +118,11 @@ func main(){
 		proxyLogin.ServeHTTP(w, r)
 	}, 10, time.Minute))
 
+	http.HandleFunc("/refresh", rateLimiter(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = targetLogin.Host
+		proxyLogin.ServeHTTP(w, r)
+	}, 10, time.Minute))
+
 	http.HandleFunc("/tasks", rateLimiter(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = targetTask.Host
 		proxyTask.ServeHTTP(w, r)
