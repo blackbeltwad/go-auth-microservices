@@ -1,5 +1,4 @@
 services:
-  # 1. The Database Layer
   postgres-db:
     image: postgres:15-alpine
     environment:
@@ -8,15 +7,37 @@ services:
       POSTGRES_DB: ${DB_NAME}
     ports:
       - "5432:5432"
-    volumes:
-      - pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
-      interval: 3s
-      timeout: 3s
+      interval: 5s
+      timeout: 5s
       retries: 5
 
-  # 2. The Authentication Service
+  # 🔴 NEW: In-memory cache for Rate Limiting & JWT Blacklist
+  redis-db:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  gateway:
+    build: ./gateway
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_HOST=redis-db:6379
+    depends_on:
+      redis-db:
+        condition: service_healthy
+      auth-service:
+        condition: service_started
+      task-service:
+        condition: service_started
+
   auth-service:
     build: ./auth-service
     ports:
@@ -28,11 +49,13 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
+      - REDIS_HOST=redis-db:6379
     depends_on:
       postgres-db:
         condition: service_healthy
+      redis-db:
+        condition: service_healthy
 
-  # 3. The Task Service
   task-service:
     build: ./task-service
     ports:
@@ -44,21 +67,9 @@ services:
       - DB_USER=${DB_USER}
       - DB_PASSWORD=${DB_PASSWORD}
       - DB_NAME=${DB_NAME}
+      - REDIS_HOST=redis-db:6379
     depends_on:
       postgres-db:
         condition: service_healthy
-
-  # 4. The Gateway Service
-  gateway:
-    build: ./gateway
-    ports:
-      - "8000:8000"
-    environment:
-      - AUTH_SERVICE_URL=http://auth-service:8080
-      - TASK_SERVICE_URL=http://task-service:8081
-    depends_on:
-      - auth-service
-      - task-service
-
-volumes:
-  pgdata:
+      redis-db:
+        condition: service_healthy
