@@ -7,7 +7,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"log" 
+	"log"
+	"context"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/golang-jwt/jwt/v5"
 	
@@ -16,6 +18,8 @@ import (
 )
 
 var db *sql.DB
+var rdb *redis.Client
+var ctx = context.Background()
 
 func getJWTKey() []byte {
     secret := os.Getenv("JWT_SECRET")
@@ -25,11 +29,39 @@ func getJWTKey() []byte {
     return []byte(secret)
 }
 
+func tokenValid(token string) bool {
+
+	value, err := rdb.Get(ctx, "blacklist:" + token).Result()
+
+	if err == nil && value == "revoked" {
+		return false
+	}
+
+	return true
+}
+
 
 type Task struct{
 	Id int `json:"id"`
 	Done bool `json:"done"`
 	Title string `json:"title"`
+}
+
+func initRedis() {
+	redisHost := os.Getenv("REDIS_HOST")
+	if redisHost == "" {
+		redisHost = "localhost:6379"
+	}
+
+	rdb = redis.NewClient(&redis.Options{
+		Addr: redisHost,
+	})
+
+	_, err := rdb.Ping(ctx).Result()
+	if err != nil {
+		log.Fatalf("Failed to connect to Redis: %v", err)
+	}
+	fmt.Println("Task connected to Redis!")
 }
 
 func initDB(){
@@ -76,6 +108,7 @@ func initDB(){
 
 func main(){
 	initDB()
+	initRedis()
 
 	
 
@@ -95,6 +128,13 @@ func main(){
 		}
 
 		tokenString := parts[1]
+
+		val := tokenValid(tokenString)
+
+		if val == false {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
 
 		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
     		return getJWTKey(), nil

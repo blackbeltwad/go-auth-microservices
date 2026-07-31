@@ -10,10 +10,15 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"os"
 	"golang.org/x/crypto/bcrypt"
+	"context"
+	"github.com/redis/go-redis/v9"
+	"strings"
 
 	_ "github.com/lib/pq"
 )
 var db *sql.DB
+var rdb *redis.Client
+var ctx = context.Background()
 
 func getJWTKey() []byte {
     secret := os.Getenv("JWT_SECRET")
@@ -21,6 +26,24 @@ func getJWTKey() []byte {
         return []byte("temporary_local_development_fallback_key")
     }
     return []byte(secret)
+}
+
+
+func initRedis() {
+	redisHost := os.Getenv("REDIS_HOST")
+	if redisHost == "" {
+		redisHost = "localhost:6379"
+	}
+
+	rdb = redis.NewClient(&redis.Options{
+		Addr: redisHost,
+	})
+
+	_, err := rdb.Ping(ctx).Result()
+	if err != nil {
+		log.Fatalf("Failed to connect to Redis: %v", err)
+	}
+	fmt.Println("Auth connected to Redis!")
 }
 
 func initDB(){
@@ -75,6 +98,7 @@ type LoginRequest struct{
 func main() {
 
 	initDB()
+	initRedis()
 	
 	// This creates a simple web route
 	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +188,35 @@ func main() {
    			json.NewEncoder(w).Encode(map[string]string{"message": "User created successfully"})
 			
 		})
+	
+	http.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request){
+
+			if r.Method != http.MethodPost {
+				http.Error(w, "Method not allowed. Use POST.", http.StatusMethodNotAllowed)
+				return	
+			}
+
+			authHeader := r.Header.Get("Authorization")
+
+			if authHeader == "" {
+				http.Error(w, "Missing Authorization header", http.StatusBadRequest)
+				return
+			}
+
+			tokenString := strings.TrimPrefix(authHeader, "Bearer ")
+
+			err := rdb.Set(ctx, "blacklist:"+tokenString, "revoked", 15*time.Minute).Err()
+			
+			if err != nil {
+				http.Error(w, "Failed to revoke token", http.StatusInternalServerError)
+				return
+			}
+
+			w.WriteHeader(http.StatusOK)
+			w.Write([]byte(`{"message": "Logged out successfully"}`))
+
+
+	})
 
 
 
@@ -190,6 +243,7 @@ func generation(user string) (string, error){
 	}
 
 	return tokenString, nil
+
 	
 }
 

@@ -55,7 +55,7 @@ func rateLimiter(next http.HandlerFunc, maxReqs int64, windowDuration time.Durat
 		_, err = pipe.Exec(ctx)
 		if err != nil {
 			log.Printf("Redis error: %v", err)
-			// Fail-open: if Redis fails, allow the request so the API doesn't break
+			//  if Redis fails, allow the request so the API doesn't break
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -109,6 +109,11 @@ func main(){
 	}, 10, time.Minute))
 
 	http.HandleFunc("/register", rateLimiter(func(w http.ResponseWriter, r *http.Request) {
+		r.Host = targetLogin.Host
+		proxyLogin.ServeHTTP(w, r)
+	}, 10, time.Minute))
+
+	http.HandleFunc("/logout", rateLimiter(func(w http.ResponseWriter, r *http.Request) {
 		r.Host = targetLogin.Host
 		proxyLogin.ServeHTTP(w, r)
 	}, 10, time.Minute))

@@ -30,6 +30,8 @@ services:
       - "8000:8000"
     environment:
       - REDIS_HOST=redis-db:6379
+      - AUTH_SERVICE_URL=http://auth-service:8080
+      - TASK_SERVICE_URL=http://task-service:8081
     depends_on:
       redis-db:
         condition: service_healthy
