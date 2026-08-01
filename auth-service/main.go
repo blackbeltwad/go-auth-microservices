@@ -14,6 +14,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"strings"
 	"github.com/google/uuid"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	_ "github.com/lib/pq"
 )
@@ -58,14 +60,14 @@ func initDB(){
 		host, port, user, password, dbname,
 	)
 
-	// 3. Open the database connection pool
+	// Open the database connection 
 	var err error
 	db, err = sql.Open("postgres", dsn)
 	if err != nil {
 		log.Fatalf("Error opening database: %v", err)
 	}
 
-	// 4. Ping the database to make sure it's actually alive and responding
+	// Ping the database to make sure it's responding
 	if err = db.Ping(); err != nil {
 		log.Fatalf("Database is unreachable: %v", err)
 	}
@@ -109,9 +111,44 @@ func main() {
 
 	initDB()
 	initRedis()
+	otelEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	if otelEndpoint == "" {
+		otelEndpoint = "jaeger:4317"
+	}
+
+	tp, err := InitTracer("auth-service", otelEndpoint)
+	if err != nil {
+		log.Printf("Failed to init tracer: %v", err)
+	} else {
+		defer func() {
+			if err := tp.Shutdown(ctx); err != nil {
+				log.Printf("Error shutting down tracer provider: %v", err)
+			}
+		}()
+	}
+
+	// 1. Prometheus Metrics Endpoint
+	http.Handle("/metrics", promhttp.Handler())
+
+	// 2. OpenTelemetry Instrumented Routes
+	http.Handle("/login", otelhttp.NewHandler(http.HandlerFunc(loginHandler), "POST /login"))
+	http.Handle("/register", otelhttp.NewHandler(http.HandlerFunc(registerHandler), "POST /register"))
+	http.Handle("/refresh", otelhttp.NewHandler(http.HandlerFunc(refreshHandler), "POST /refresh"))
+	http.Handle("/logout", otelhttp.NewHandler(http.HandlerFunc(logoutHandler), "POST /logout"))
 	
-	// This creates a simple web route
-	http.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+	
+	
+
+	fmt.Println("Auth Service is starting on port 8080...")
+	
+	// This keeps the server running and listening on port 8080
+	if err := http.ListenAndServe(":8080", nil); err != nil {
+		panic(err)
+	}
+}
+
+func loginHandler(w http.ResponseWriter, r *http.Request) {
+
     if r.Method != http.MethodPost {
         http.Error(w, "Method not allowed. Use POST.", http.StatusMethodNotAllowed)
         return
@@ -162,9 +199,9 @@ func main() {
 
     // Fixed
     http.Error(w, "Invalid credentials", http.StatusUnauthorized)
-})
+	}
 
-	http.HandleFunc("/register", func(w http.ResponseWriter, r *http.Request) {
+	func registerHandler(w http.ResponseWriter, r *http.Request) {
 
 			if r.Method != http.MethodPost {
 				http.Error(w, "Method not allowed. Use POST.", http.StatusMethodNotAllowed)
@@ -197,9 +234,9 @@ func main() {
 			w.WriteHeader(http.StatusCreated)
    			json.NewEncoder(w).Encode(map[string]string{"message": "User created successfully"})
 			
-		})
+		}
 	
-	http.HandleFunc("/refresh", func(w http.ResponseWriter, r *http.Request) {
+	func refreshHandler(w http.ResponseWriter, r *http.Request) {
 
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method not allowed. Use POST.", http.StatusMethodNotAllowed)
@@ -244,13 +281,9 @@ func main() {
 			RefreshToken: newRefreshToken,
 		})
 
-
-
-
-
-	})
+	}
 	
-	http.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request){
+	func logoutHandler(w http.ResponseWriter, r *http.Request){
 
 			if r.Method != http.MethodPost {
 				http.Error(w, "Method not allowed. Use POST.", http.StatusMethodNotAllowed)
@@ -283,18 +316,7 @@ func main() {
 			w.WriteHeader(http.StatusOK)
 			w.Write([]byte(`{"message": "Logged out successfully"}`))
 
-
-	})
-
-
-
-	fmt.Println("Auth Service is starting on port 8080...")
-	
-	// This keeps the server running and listening on port 8080
-	if err := http.ListenAndServe(":8080", nil); err != nil {
-		panic(err)
 	}
-}
 
 func generation(user string) (string, error){
 

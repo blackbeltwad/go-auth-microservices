@@ -12,6 +12,8 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	
 
 	_ "github.com/lib/pq"
@@ -110,9 +112,38 @@ func main(){
 	initDB()
 	initRedis()
 
-	
+	otelEndpoint := os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT")
+	if otelEndpoint == "" {
+		otelEndpoint = "jaeger:4317"
+	}
 
-	http.HandleFunc("/tasks", func(w http.ResponseWriter, r *http.Request) {
+	tp, err := InitTracer("task-service", otelEndpoint)
+	if err != nil {
+		log.Printf("Failed to init tracer: %v", err)
+	} else {
+		defer func() {
+			if err := tp.Shutdown(ctx); err != nil {
+				log.Printf("Error shutting down tracer provider: %v", err)
+			}
+		}()
+	}
+
+	// 1. Prometheus Metrics Endpoint
+	http.Handle("/metrics", promhttp.Handler())
+
+	
+	http.Handle("/tasks", otelhttp.NewHandler(http.HandlerFunc(tasksHandler), "HTTP /tasks"))
+
+	fmt.Println("Task Service is starting on port 8081...")
+
+	if err := http.ListenAndServe(":8081", nil); err != nil {
+		panic(err)
+	}
+
+
+}
+
+func tasksHandler(w http.ResponseWriter, r *http.Request) {
 		authorized := r.Header.Get("Authorization")
 
 		if authorized == ""{
@@ -137,7 +168,11 @@ func main(){
 		}
 
 		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-    		return getJWTKey(), nil
+    	 	if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+        		return nil, fmt.Errorf("unexpected signing method")
+    		}
+
+    return getJWTKey(), nil
 		})
 
 		if err != nil {
@@ -220,13 +255,4 @@ func main(){
 
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		
-	})
-
-	fmt.Println("Task Service is starting on port 8081...")
-
-	if err := http.ListenAndServe(":8081", nil); err != nil {
-		panic(err)
 	}
-
-
-}
